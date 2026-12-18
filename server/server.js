@@ -7,8 +7,6 @@ const connectDB = require('./config/db');
 const User = require('./models/User');
 
 
-connectDB();
-
 const app = express();
 
 
@@ -171,6 +169,32 @@ const seedSampleData = async () => {
   }
 };
 
+const bootstrapProductionAdmin = async () => {
+  if (process.env.NODE_ENV !== 'production') return;
+
+  const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+  if (!email || !password) {
+    console.warn('No production admin bootstrap configured. Set it before enabling listing moderation.');
+    return;
+  }
+  if (!/^\S+@\S+\.\S+$/.test(email) || password.length < 16) {
+    throw new Error('Production admin bootstrap requires a valid email and a password of at least 16 characters.');
+  }
+
+  const existingAdmin = await User.findOne({ role: 'admin' });
+  if (existingAdmin) return;
+
+  await User.create({
+    name: 'Platform Administrator',
+    email,
+    password,
+    role: 'admin',
+    isActive: true,
+  });
+  console.log('Initial production administrator created. Remove bootstrap credentials from the host environment.');
+};
+
 
 app.use((err, req, res, next) => {
   const status = err.status || (err.name === 'MulterError' ? (err.code === 'LIMIT_FILE_SIZE' ? 413 : 400) : 500);
@@ -182,11 +206,24 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, async () => {
-  console.log(`\n🚀 InternConnect Server running on port ${PORT}`);
-  await seedAdmin();
-  await seedSampleData();
-  console.log(`📡 API: http://localhost:${PORT}/api/health`);
-  console.log(`📧 Admin: admin@internconnect.com | Password: Admin@123`);
-  console.log(`🏢 Demo Company: techcorp@demo.com | Password: Company@123\n`);
+
+const startServer = async () => {
+  await connectDB();
+
+  if (process.env.NODE_ENV !== 'production' && process.env.SEED_DEMO_DATA !== 'false') {
+    await seedAdmin();
+    await seedSampleData();
+  } else {
+    await bootstrapProductionAdmin();
+  }
+
+  app.listen(PORT, () => {
+    console.log(`InternConnect API running on port ${PORT}`);
+    console.log(`API health: http://localhost:${PORT}/api/health`);
+  });
+};
+
+startServer().catch((error) => {
+  console.error(`Server startup failed: ${error.message}`);
+  process.exit(1);
 });
